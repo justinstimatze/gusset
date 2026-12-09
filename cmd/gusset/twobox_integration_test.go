@@ -67,7 +67,9 @@ func TestTwoBox_RealProcessesOverLoopback(t *testing.T) {
 		_ = src.Wait()
 	})
 
-	time.Sleep(1500 * time.Millisecond) // let the source bind and start serving
+	// The source binds only after building its offer, which chunks and encrypts
+	// the whole store, so wait for the port rather than a fixed delay.
+	waitForListener(t, addr, 60*time.Second)
 
 	// Target: dial the source, pull, apply. Runs to completion.
 	tgt := exec.Command(bin, "sync", "--extensions", twoBoxExt, "--peer", addr, "--for", "3s")
@@ -82,6 +84,9 @@ func TestTwoBox_RealProcessesOverLoopback(t *testing.T) {
 	originName := "moz-extension+++" + twoBoxTarget + "^userContextId=4294967295"
 	matches, _ := filepath.Glob(filepath.Join(tgtProfile, "storage", "default", originName, "idb", "*.sqlite"))
 	if len(matches) != 1 {
+		// stop the source before reading its output: it writes srcOut until it exits
+		_ = src.Process.Kill()
+		_ = src.Wait()
 		t.Fatalf("expected one applied sqlite in the target profile, found %d\nsource log:\n%s", len(matches), srcOut.String())
 	}
 	keys := countKeys(t, matches[0])
@@ -191,6 +196,24 @@ func freeLoopbackAddr(t *testing.T) string {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 	return addr
+}
+
+// waitForListener blocks until addr accepts a TCP connection, failing the test
+// after timeout.
+func waitForListener(t *testing.T, addr string, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for {
+		c, err := net.DialTimeout("tcp", addr, time.Second)
+		if err == nil {
+			_ = c.Close()
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("source never listened on %s within %s: %v", addr, timeout, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func copyTree(t *testing.T, src, dst string) {
