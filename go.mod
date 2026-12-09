@@ -2,7 +2,7 @@ module github.com/justinstimatze/gusset
 
 go 1.26.0
 
-toolchain go1.26.4
+toolchain go1.26.12
 
 require (
 	github.com/coder/websocket v1.8.15
@@ -14,8 +14,8 @@ require (
 	github.com/pion/turn/v4 v4.1.4
 	github.com/quic-go/quic-go v0.60.0
 	github.com/restic/chunker v0.4.0
-	golang.org/x/crypto v0.53.0
-	golang.org/x/term v0.44.0
+	golang.org/x/crypto v0.60.0
+	golang.org/x/term v0.48.0
 	modernc.org/sqlite v1.53.0
 )
 
@@ -32,8 +32,8 @@ require (
 	github.com/pion/turn/v5 v5.0.7 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
-	golang.org/x/net v0.55.0 // indirect
-	golang.org/x/sys v0.46.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/time v0.14.0 // indirect
 	modernc.org/libc v1.73.4 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
