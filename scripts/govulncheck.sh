@@ -9,7 +9,6 @@ set -uo pipefail
 
 # OSV IDs to tolerate. Keep this list short and annotated.
 ALLOW=(
-  "GO-2026-4479" # pion/dtls/v2 v2.2.12 (via pion/ice) — no fixed version published upstream
 )
 
 if ! command -v govulncheck >/dev/null 2>&1; then
