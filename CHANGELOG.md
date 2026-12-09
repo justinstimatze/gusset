@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.4
+
+- Security: the `gusset` daemon is now built with Go 1.26.12 and
+  `golang.org/x/net` v0.64.0, which fix known vulnerabilities in code gusset
+  calls (13 in Go's standard library, 1 in `x/net`). Every daemon binary up to
+  v0.1.3 carries them. Re-run the installer to replace yours.
+- The extension moves to 0.1.4 with no change in behaviour; installed copies
+  update on their own.
+
 ## v0.1.3
 
 - Self-distribution auto-update: the extension manifest now carries an
