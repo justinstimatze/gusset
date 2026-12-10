@@ -80,8 +80,7 @@ func DerivePolynomial(k *crypto.Keys) (chunker.Pol, error) {
 // (address -> sealed ciphertext). Identical chunks appear once in the store map
 // but as many times as they occur in the manifest order.
 func Split(r io.Reader, k *crypto.Keys, pol chunker.Pol, meta Meta) (*Manifest, map[string][]byte, error) {
-	c := chunker.NewWithBoundaries(r, pol, chunkMin, chunkMax)
-	c.SetAverageBits(chunkAvgBits)
+	c := chunker.New(r, pol, chunker.WithBoundaries(chunkMin, chunkMax), chunker.WithAverageBits(chunkAvgBits))
 
 	m := &Manifest{
 		Version:   manifestVersion,
