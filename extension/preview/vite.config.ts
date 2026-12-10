@@ -9,7 +9,7 @@ const dir = import.meta.dirname;
 export default defineConfig({
   root: dir,
   plugins: [tailwindcss()],
-  esbuild: { jsx: "automatic" },
+  oxc: { jsx: { runtime: "automatic" } },
   resolve: {
     alias: {
       "wxt/browser": resolve(dir, "browser-mock.ts"),
