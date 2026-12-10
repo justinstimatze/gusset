@@ -130,8 +130,10 @@ func TestOpen_AADBindsContext(t *testing.T) {
 func TestAddress_KeyedAndStable(t *testing.T) {
 	k := mustDerive(t, testPass, AppSalt)
 	data := []byte("chunk bytes")
-	if k.Address(data) != k.Address(data) {
-		t.Fatal("address not stable")
+	// stable across derivations: the user's other machines derive their own
+	// Keys from the same secret and must land on the same address
+	if again := mustDerive(t, testPass, AppSalt); k.Address(data) != again.Address(data) {
+		t.Fatal("address not stable across derivations of the same secret")
 	}
 	other := mustDerive(t, testPass+"y", AppSalt)
 	if k.Address(data) == other.Address(data) {
