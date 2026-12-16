@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/pion/logging"
-	"github.com/pion/transport/v4/vnet"
-	"github.com/pion/turn/v4"
+	"github.com/pion/transport/v5/vnet"
+	"github.com/pion/turn/v5"
 
 	"github.com/justinstimatze/gusset/internal/crypto"
 	"github.com/justinstimatze/gusset/internal/icewire"
@@ -186,11 +186,11 @@ func addVNetSTUN(wanNet *vnet.Net, lf logging.LoggerFactory) (*turn.Server, erro
 		return nil, err
 	}
 	return turn.NewServer(turn.ServerConfig{
-		AuthHandler: func(username, realm string, _ net.Addr) ([]byte, bool) {
-			if username == "user" {
-				return turn.GenerateAuthKey("user", realm, "pass"), true
+		AuthHandler: func(ra *turn.RequestAttributes) (string, []byte, bool) {
+			if ra.Username == "user" {
+				return "user", turn.GenerateAuthKey("user", ra.Realm, "pass"), true
 			}
-			return nil, false
+			return "", nil, false
 		},
 		PacketConnConfigs: []turn.PacketConnConfig{{
 			PacketConn: pc,

@@ -26,8 +26,8 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
-	"github.com/pion/stun/v3"
-	pnet "github.com/pion/transport/v4"
+	"github.com/pion/stun/v4"
+	pnet "github.com/pion/transport/v5"
 	"github.com/quic-go/quic-go"
 
 	"github.com/justinstimatze/gusset/internal/transport"
