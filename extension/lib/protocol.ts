@@ -10,24 +10,14 @@
 // Sealed beacons are base64 strings (Go marshals []byte as base64).
 
 export type PeerState =
-  | "discovering"
-  | "signaling"
-  | "hole-punching"
-  | "connected"
-  | "unreachable";
+  "discovering" | "signaling" | "hole-punching" | "connected" | "unreachable";
 
 export type Link = "lan" | "direct-nat";
 
 export type Reason = "peer-offline" | "nat-traversal-failed" | "auth-failed";
 
 export type SyncState =
-  | "in-sync"
-  | "pushing"
-  | "pulling"
-  | "stale"
-  | "blocked"
-  | "error"
-  | "pending";
+  "in-sync" | "pushing" | "pulling" | "stale" | "blocked" | "error" | "pending";
 
 export interface Peer {
   device_id: string;
