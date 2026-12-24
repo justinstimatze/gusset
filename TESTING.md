@@ -32,9 +32,7 @@ irm https://raw.githubusercontent.com/justinstimatze/gusset/main/install.ps1 | i
 
 Each downloads the latest release for your OS/arch, verifies its SHA-256 against
 the release `checksums.txt` (and, if you have the GitHub CLI, its SLSA
-build-provenance attestation), and installs the `gusset` binary. *No release is
-tagged yet* — until the first one lands the installer prints a note and you build
-from source (below); it starts working the moment a release is published.
+build-provenance attestation), and installs the `gusset` binary.
 
 ## What you need
 
@@ -50,9 +48,8 @@ from source (below); it starts working the moment a release is published.
 ```sh
 make build                      # produces ./gusset
 ./gusset gen-passphrase         # on ONE machine; copy the same output to both
-./gusset init --no-salt         # creates the config (no salt to copy around)
-# put that SAME passphrase in the file init points you at, then:
-chmod 600 ~/.config/gusset/passphrase
+./gusset init                   # creates the config
+./gusset passphrase set         # paste that SAME passphrase on both
 ./gusset doctor                 # confirm it finds your Firefox profile + extensions
 ./gusset allow uBlock0@raymondhill.net   # opt in the extension(s) you want synced
 ```
@@ -107,7 +104,7 @@ gusset configs on the same box.
    PASS="$(./gusset gen-passphrase)"        # the same secret for both
 
    for d in A B; do
-     GUSSET_CONFIG_DIR=/tmp/gusset-$d ./gusset init --no-salt --device-name "Device$d"
+     GUSSET_CONFIG_DIR=/tmp/gusset-$d ./gusset init --device-name "Device$d"
      printf '%s' "$PASS" > /tmp/gusset-$d/passphrase && chmod 600 /tmp/gusset-$d/passphrase
      GUSSET_CONFIG_DIR=/tmp/gusset-$d ./gusset allow uBlock0@raymondhill.net
    done
@@ -116,16 +113,17 @@ gusset configs on the same box.
 3. With **Firefox closed**, run both — A serves on a fixed port, B dials it
    directly (no mDNS needed on one box):
    ```sh
-   # terminal 1 — Device A (its profile is the newer one you want to propagate)
+   # terminal 1 — Device A (its profile is the one you want to propagate)
    GUSSET_CONFIG_DIR=/tmp/gusset-A GUSSET_PROFILE=/path/to/profileA \
      ./gusset sync --listen 127.0.0.1:9001 --for 60s
 
    # terminal 2 — Device B pulls from A
    GUSSET_CONFIG_DIR=/tmp/gusset-B GUSSET_PROFILE=/path/to/profileB \
-     ./gusset sync --peer 127.0.0.1:9001 --for 60s
+     ./gusset sync --peer 127.0.0.1:9001 --force --once
    ```
-   Reconcile is last-writer-wins by timestamp, so the profile you edited most
-   recently wins. Open profile B → uBO should now show Device A's setting.
+   `--force` makes B take A's copy. Without it the side that started
+   `gusset sync` last wins, which here is B. Open profile B → uBO should now show
+   Device A's setting.
 
 ## Tier 3 — the companion extension (status UI; experimental)
 
