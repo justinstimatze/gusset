@@ -87,7 +87,9 @@ gusset sync --force --once  # the new machine: seed it from the other, one time
 
 The settings apply and uBlock Origin on the second machine comes up carrying your
 filters. After this first seed, drop `--force`: ongoing syncs reconcile by
-last-writer-wins, so whichever machine you changed most recently wins. Applying
+last-writer-wins, and the time compared is when each machine started
+`gusset sync`, not when you changed a setting. So start it last on the machine
+whose settings you want to keep. Applying
 needs Firefox closed on the receiving end — `gusset sync --restart-firefox`
 closes it, applies, and relaunches it for you.
 

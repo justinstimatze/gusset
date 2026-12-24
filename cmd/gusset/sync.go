@@ -132,19 +132,14 @@ func syncCmd(args []string) error {
 	pl := buildPolicy(cfg, *extCSV, *overrideCSV)
 	allow := func(extID string) bool { return pl.Evaluate(extID).Allowed }
 
-	// What we can offer: installed AND allowlisted.
-	var offerIDs []string
-	for id := range installed {
-		if allow(id) {
-			offerIDs = append(offerIDs, id)
-		}
-	}
-	if len(offerIDs) == 0 {
+	offerIDs := offerable(installed, allow, *force)
+	if *force {
+		fmt.Println("seeding from a peer (--force): this machine's own settings are not offered.")
+	} else if len(offerIDs) == 0 {
 		fmt.Println("nothing to offer: no installed extension is allowlisted.")
 		fmt.Println("opt in with `gusset allow <id>` or --extensions <id>[,...] (see `gusset doctor` for IDs).")
 		fmt.Println("continuing to listen so a peer can still pull nothing — this is a no-op.")
 	} else {
-		sort.Strings(offerIDs)
 		fmt.Printf("offering %d extension(s): %s\n", len(offerIDs), strings.Join(offerIDs, ", "))
 	}
 
@@ -288,6 +283,24 @@ func syncCmd(args []string) error {
 	status.Render(os.Stdout, model.Snapshot(), time.Now().Unix())
 	applyBanner(outcomes)
 	return nil
+}
+
+// offerable returns, sorted, the extensions this device offers its peers:
+// installed AND allowlisted. A --force run offers none. It asks to be overwritten,
+// and it normally starts after the machine it copies from, so its snapshot would
+// carry the later timestamp and replace the settings it came to fetch.
+func offerable(installed map[string]string, allow func(string) bool, force bool) []string {
+	if force {
+		return nil
+	}
+	var ids []string
+	for id := range installed {
+		if allow(id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // relaunchFirefox restarts Firefox after a --restart-firefox run; on failure it

@@ -118,7 +118,8 @@ usage:
     --extensions a,b      extension IDs to sync (the opt-in allowlist)
     --override a,b        force-enable sensitive (denylisted) extension IDs
     --force               take the peer's copy unconditionally, ignoring last-writer-wins
-                          (seed a new machine to match an established one; one-shot)
+                          (seed a new machine to match an established one; one-shot);
+                          this machine's own copy is not offered to peers
     --for 10m             stay reachable for a bounded window, then exit (default 30s)
     --once                exit as soon as the local pull finishes, skipping the
                           reachable-back window (ideal for a one-way --force seed)
