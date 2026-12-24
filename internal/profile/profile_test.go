@@ -3,6 +3,7 @@ package profile
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -169,4 +170,40 @@ func TestParseExtensionUUIDs_MissingPrefIsEmpty(t *testing.T) {
 	if len(m) != 0 {
 		t.Fatalf("got %d entries, want 0", len(m))
 	}
+}
+
+// A new non-snap Firefox on Linux creates its first profile under the XDG config
+// directory, but keeps using ~/.mozilla/firefox when that already exists.
+func TestFirefoxRoot_XDGConfig(t *testing.T) {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		t.Skip("XDG profile root is Linux/unix only")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	mkRoot := func(dir string) string {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "profiles.ini"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	check := func(want string) {
+		t.Helper()
+		if got, err := FirefoxRoot(); err != nil || got != want {
+			t.Fatalf("FirefoxRoot() = %q, %v; want %q", got, err, want)
+		}
+	}
+
+	t.Setenv("XDG_CONFIG_HOME", "")
+	dotConfig := mkRoot(filepath.Join(home, ".config", "mozilla", "firefox"))
+	check(dotConfig)
+
+	custom := filepath.Join(home, "xdg")
+	t.Setenv("XDG_CONFIG_HOME", custom)
+	check(mkRoot(filepath.Join(custom, "mozilla", "firefox")))
+
+	check(mkRoot(filepath.Join(home, ".mozilla", "firefox")))
 }

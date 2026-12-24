@@ -21,7 +21,9 @@ import (
 // current OS, in probe order. On Linux the order matters: an Ubuntu-default
 // install is a snap and its profile lives under the snap's confined HOME, not
 // ~/.mozilla — so snap is probed first, then flatpak, then a plain
-// distro/tarball/.deb install.
+// distro/tarball/.deb install. Newer Firefox puts a first profile under
+// $XDG_CONFIG_HOME/mozilla/firefox (default ~/.config) unless ~/.mozilla/firefox
+// already exists, so that root is probed last.
 func firefoxRootCandidates(home string) []string {
 	switch runtime.GOOS {
 	case "darwin":
@@ -35,10 +37,15 @@ func firefoxRootCandidates(home string) []string {
 			filepath.Join(home, "AppData", "Roaming", "Mozilla", "Firefox"),
 		}
 	default: // linux and other unixes
+		configHome := os.Getenv("XDG_CONFIG_HOME")
+		if !filepath.IsAbs(configHome) {
+			configHome = filepath.Join(home, ".config")
+		}
 		return []string{
 			filepath.Join(home, "snap", "firefox", "common", ".mozilla", "firefox"),
 			filepath.Join(home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"),
 			filepath.Join(home, ".mozilla", "firefox"),
+			filepath.Join(configHome, "mozilla", "firefox"),
 		}
 	}
 }
