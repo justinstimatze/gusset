@@ -116,10 +116,8 @@ main() {
   esac
 
   say ""
-  say "next steps:"
-  say "  gusset doctor          # confirm it can find your Firefox profile (read-only)"
-  say "  gusset gen-passphrase  # make a passphrase to share across your devices"
-  say "  gusset init            # create the config (prints a command to pair other devices)"
+  say "next step:"
+  say "  gusset setup           # guided first-time setup, one step at a time"
   say "See https://github.com/$REPO/blob/main/TESTING.md for the full quickstart."
 }
 

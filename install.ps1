@@ -85,8 +85,6 @@ try {
 }
 
 Write-Host ""
-Write-Host "next steps (in a new terminal):"
-Write-Host "  gusset doctor          # confirm it can find your Firefox profile (read-only)"
-Write-Host "  gusset gen-passphrase  # make a passphrase to share across your devices"
-Write-Host "  gusset init            # create the config (prints a command to pair other devices)"
+Write-Host "next step (in a new terminal):"
+Write-Host "  gusset setup           # guided first-time setup, one step at a time"
 Write-Host "See https://github.com/$Repo/blob/main/TESTING.md for the full quickstart."
