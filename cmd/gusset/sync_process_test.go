@@ -5,12 +5,25 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/justinstimatze/gusset/internal/storetest"
 )
+
+func buildGusset(t *testing.T) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "gusset")
+	if runtime.GOOS == "windows" {
+		bin += ".exe" // Windows runs nothing without it
+	}
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	return bin
+}
 
 // proc runs the built binary as one machine: its own config and profile.
 type proc struct {
@@ -51,7 +64,10 @@ func (p proc) serve(window string) (string, func() (string, error)) {
 	if err := c.Start(); err != nil {
 		p.t.Fatal(err)
 	}
-	p.t.Cleanup(func() { _ = c.Process.Kill() })
+	p.t.Cleanup(func() {
+		_ = c.Process.Kill()
+		_ = c.Wait() // Windows can't delete a binary that is still running
+	})
 	waitForListener(p.t, addr, 30*time.Second)
 	return addr, func() (string, error) { err := c.Wait(); return out.String(), err }
 }
@@ -63,10 +79,7 @@ func TestSyncProcesses(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping process test in -short mode")
 	}
-	bin := filepath.Join(t.TempDir(), "gusset")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	bin := buildGusset(t)
 	machine := func(uuid, filters string, at int64) proc {
 		p := proc{t, bin, storetest.Profile(t, twoBoxExt, uuid), t.TempDir(), uuid}
 		storetest.Write(t, p.profile, uuid, map[string]string{"user-filters": filters}, time.Unix(at, 0))
@@ -116,10 +129,7 @@ func TestSyncFailuresExitNonZero(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping process test in -short mode")
 	}
-	bin := filepath.Join(t.TempDir(), "gusset")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	bin := buildGusset(t)
 	p := proc{t, bin, storetest.Profile(t, twoBoxExt, twoBoxTarget), t.TempDir(), twoBoxTarget}
 	storetest.Write(t, p.profile, p.uuid, map[string]string{"user-filters": "x"}, time.Unix(1000, 0))
 
