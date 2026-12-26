@@ -10,12 +10,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/justinstimatze/gusset/internal/backup"
 	"github.com/justinstimatze/gusset/internal/chunk"
 	"github.com/justinstimatze/gusset/internal/config"
 	"github.com/justinstimatze/gusset/internal/converge"
@@ -23,6 +25,7 @@ import (
 	"github.com/justinstimatze/gusset/internal/discovery"
 	"github.com/justinstimatze/gusset/internal/ffctl"
 	"github.com/justinstimatze/gusset/internal/icewire"
+	"github.com/justinstimatze/gusset/internal/lineage"
 	"github.com/justinstimatze/gusset/internal/policy"
 	"github.com/justinstimatze/gusset/internal/profile"
 	"github.com/justinstimatze/gusset/internal/rendezvous"
@@ -52,7 +55,7 @@ func syncCmd(args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ContinueOnError)
 	forDur := fs.Duration("for", 30*time.Second, "stay reachable for this long, then exit")
 	watch := fs.Bool("watch", false, "stay reachable indefinitely (until Ctrl-C)")
-	once := fs.Bool("once", false, "exit as soon as the local pull finishes, skipping the reachable-back window (ideal for a one-way --force seed)")
+	once := fs.Bool("once", false, "exit as soon as the local pull finishes, skipping the rest of the reachable window (ideal for a one-way --force seed)")
 	peerAddr := fs.String("peer", "", "dial this host:port directly, skipping mDNS discovery")
 	rzDir := fs.String("rendezvous-dir", "", "exchange sealed beacons through this shared folder to reach peers off the LAN (Tier 1)")
 	deviceID := fs.String("device-id", "", "override this device's stable unique id (default: persisted, generated from hostname)")
@@ -61,7 +64,7 @@ func syncCmd(args []string) error {
 	listenAddr := fs.String("listen", "0.0.0.0:0", "address to listen on (host:port; :0 picks a free port)")
 	extCSV := fs.String("extensions", "", "comma-separated extension IDs to sync (the allowlist)")
 	overrideCSV := fs.String("override", "", "comma-separated sensitive extension IDs to force-enable")
-	force := fs.Bool("force", false, "take the peer's copy unconditionally, ignoring last-writer-wins (use when seeding a new machine to match an established one)")
+	force := fs.Bool("force", false, "take the peer's copy even if ours is newer (use when seeding a new machine to match an established one); what it replaces can be brought back with gusset restore")
 	restartFF := fs.Bool("restart-firefox", false, "close Firefox to apply, then relaunch it (destructive: closes your browser)")
 	ffBin := fs.String("firefox-bin", "", "Firefox binary to relaunch with --restart-firefox (default: platform Firefox)")
 	profileDir := fs.String("profile", "", "Firefox profile dir to sync (default: the active profile; or GUSSET_PROFILE)")
@@ -132,19 +135,14 @@ func syncCmd(args []string) error {
 	pl := buildPolicy(cfg, *extCSV, *overrideCSV)
 	allow := func(extID string) bool { return pl.Evaluate(extID).Allowed }
 
-	// What we can offer: installed AND allowlisted.
-	var offerIDs []string
-	for id := range installed {
-		if allow(id) {
-			offerIDs = append(offerIDs, id)
-		}
-	}
-	if len(offerIDs) == 0 {
+	offerIDs := offerable(installed, allow, *force)
+	if *force {
+		fmt.Println("seeding from a peer (--force): this machine's own settings are not offered.")
+	} else if len(offerIDs) == 0 {
 		fmt.Println("nothing to offer: no installed extension is allowlisted.")
 		fmt.Println("opt in with `gusset allow <id>` or --extensions <id>[,...] (see `gusset doctor` for IDs).")
 		fmt.Println("continuing to listen so a peer can still pull nothing — this is a no-op.")
 	} else {
-		sort.Strings(offerIDs)
 		fmt.Printf("offering %d extension(s): %s\n", len(offerIDs), strings.Join(offerIDs, ", "))
 	}
 
@@ -154,7 +152,12 @@ func syncCmd(args []string) error {
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
 
-	offer, localCat, err := converge.BuildOffer(store.NewFirefox(profDir), k, pol, offerIDs, workDir, time.Now().Unix())
+	local, err := openLocal(profDir, workDir)
+	if err != nil {
+		return err
+	}
+	local.Keys, local.Pol = k, pol
+	offer, err := local.BuildOffer(offerIDs)
 	if err != nil {
 		return err
 	}
@@ -250,8 +253,8 @@ func syncCmd(args []string) error {
 			model.Log(time.Now().Unix(), status.LogInfo, "renamed this device to "+name)
 		})
 	}
-	target := store.NewFirefox(profDir)
-	pullDeps := pullContext{id: id, target: target, k: k, localCat: localCat, allow: allow, workDir: workDir, model: model, force: *force, offer: offer, deviceName: &deviceNamePtr}
+	var reached atomic.Bool
+	pullDeps := pullContext{id: id, local: local, allow: allow, model: model, force: *force, once: *once && !*watch, reached: &reached, offer: offer, deviceName: &deviceNamePtr}
 
 	var outcomes []converge.Outcome
 	switch {
@@ -260,7 +263,9 @@ func syncCmd(args []string) error {
 			fmt.Fprintln(os.Stderr, "note: --peer is set, so --rendezvous-dir is ignored (dialing the peer directly).")
 		}
 		outcomes, _ = pullFrom([]dialTarget{{addr: *peerAddr, link: status.LinkLAN}}, *peerAddr, "", pullDeps)
-		reachableBackWait(ctx, *watch, *once, *forDur, outcomes, served)
+		if reached.Load() || *watch {
+			reachableBackWait(ctx, *watch, *once, *forDur, outcomes, served)
+		}
 	default:
 		// The cross-network beacon carrier is a shared folder (--rendezvous-dir)
 		// or, when the companion extension is connected over the WS, the
@@ -287,7 +292,60 @@ func syncCmd(args []string) error {
 	fmt.Println()
 	status.Render(os.Stdout, model.Snapshot(), time.Now().Unix())
 	applyBanner(outcomes)
+	return runResult(outcomes, reached.Load() || served.served(), *watch)
+}
+
+// openLocal ties a profile to the version records and backups kept for it in the
+// config directory. Restoring needs nothing more; syncing also needs keys.
+func openLocal(profDir, workDir string) (converge.Local, error) {
+	cfgDir, err := config.Dir()
+	if err != nil {
+		return converge.Local{}, err
+	}
+	return converge.Local{
+		Store:   store.NewFirefox(profDir),
+		Ledger:  lineage.Open(cfgDir, profDir),
+		Backups: backup.Open(cfgDir, profDir),
+		WorkDir: workDir,
+	}, nil
+}
+
+// runResult turns a finished run into the command's error, so a script can tell
+// a sync from a run that changed nothing it should have. met reports whether any
+// peer was reached, in either direction. A --watch run ends when the user says
+// so, so meeting nobody is not a failure there.
+func runResult(outcomes []converge.Outcome, met, watch bool) error {
+	unsynced := map[string]bool{}
+	for _, o := range outcomes {
+		switch o.Action {
+		case converge.Conflict, converge.Failed, converge.Locked:
+			unsynced[o.Extension] = true
+		}
+	}
+	switch {
+	case len(unsynced) > 0:
+		return fmt.Errorf("%d extension(s) not synced; the reasons are above", len(unsynced))
+	case !met && !watch:
+		return errors.New("no other machine synced with this one: is `gusset sync` running there, with the same passphrase?")
+	}
 	return nil
+}
+
+// offerable returns, sorted, the extensions this device offers its peers:
+// installed AND allowlisted. A --force run offers none. It asks to be overwritten,
+// so it has nothing worth sending.
+func offerable(installed map[string]string, allow func(string) bool, force bool) []string {
+	if force {
+		return nil
+	}
+	var ids []string
+	for id := range installed {
+		if allow(id) {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // relaunchFirefox restarts Firefox after a --restart-firefox run; on failure it
@@ -305,11 +363,18 @@ func relaunchFirefox(bin string) {
 // and a profile that was running could not be written at all — both are stated
 // plainly rather than left implicit in the status grid.
 func applyBanner(outcomes []converge.Outcome) {
-	var applied, locked int
+	var applied, locked, backups int
 	for _, o := range outcomes {
 		switch o.Action {
 		case converge.Applied:
 			applied++
+			if o.Backup != "" {
+				backups++
+			}
+		case converge.Conflict:
+			fmt.Printf("\n⚠ %s was left alone: %s.\n", o.Extension, o.Detail)
+		case converge.Failed:
+			fmt.Printf("\n✗ %s: %s\n", o.Extension, o.Detail)
 		case converge.Locked:
 			locked++
 		}
@@ -317,6 +382,9 @@ func applyBanner(outcomes []converge.Outcome) {
 	if applied > 0 {
 		fmt.Printf("\n✓ Applied new settings for %d extension(s) on this machine.\n"+
 			"  Restart Firefox here to load them — they are on disk but not yet live.\n", applied)
+	}
+	if backups > 0 {
+		fmt.Println("  The settings they replaced are kept: `gusset restore` lists them.")
 	}
 	if locked > 0 {
 		fmt.Printf("\n⚠ Firefox is running, so %d extension(s) could not be applied.\n"+
@@ -326,14 +394,13 @@ func applyBanner(outcomes []converge.Outcome) {
 
 // pullContext bundles what pullFrom needs, to keep the signature small.
 type pullContext struct {
-	id       *transport.Identity
-	target   *store.Firefox
-	k        *crypto.Keys
-	localCat converge.Catalog
-	allow    func(string) bool
-	workDir  string
-	model    *status.Model
-	force    bool // take the peer's copy unconditionally (seed/clone)
+	id      *transport.Identity
+	local   converge.Local
+	allow   func(string) bool
+	model   *status.Model
+	force   bool         // take the peer's copy unconditionally (seed/clone)
+	once    bool         // stop at the first peer that had something for us
+	reached *atomic.Bool // set once a peer has answered a pull
 
 	// Tier-1 hole-punch fallback (set only on the rendezvous path). offer is
 	// this device's chunk source, served back to the peer over the punched path;
@@ -387,9 +454,18 @@ func runDiscoveryLoop(ctx context.Context, selfID string, deps pullContext, rz *
 			// broadcast), so it is both key and label.
 			out, _ := pullFrom([]dialTarget{{addr: p.Addr, link: status.LinkLAN}}, p.Instance, "", deps)
 			all = append(all, out...)
+			if deps.once && gotOffer(out) {
+				fmt.Fprintln(os.Stderr, "✓ pull done — exiting now (--once).")
+				return all
+			}
 		}
 		if rz != nil {
-			all = append(all, rendezvousPass(ctx, rz, beacon, handled, lastSeen, now, deps)...)
+			out := rendezvousPass(ctx, rz, beacon, handled, lastSeen, now, deps)
+			all = append(all, out...)
+			if deps.once && gotOffer(out) {
+				fmt.Fprintln(os.Stderr, "✓ pull done — exiting now (--once).")
+				return all
+			}
 		}
 		// Drop devices that have stopped advertising — a finished test run, a
 		// machine taken offline — so the peer list reflects who is reachable now,
@@ -404,6 +480,12 @@ func runDiscoveryLoop(ctx context.Context, selfID string, deps pullContext, rz *
 		}
 	}
 	return all
+}
+
+// gotOffer reports whether a pull found an extension we accept. A peer that
+// offers nothing, such as another machine being seeded, does not end a --once run.
+func gotOffer(outcomes []converge.Outcome) bool {
+	return slices.ContainsFunc(outcomes, func(o converge.Outcome) bool { return o.Action != converge.Blocked })
 }
 
 // stalePeerIDs returns the device ids in lastSeen not re-advertised within window
@@ -470,6 +552,17 @@ func dialFirst(targets []dialTarget, id *transport.Identity) (*transport.Client,
 	return nil, "", lastErr
 }
 
+// refused reports whether a dial got through to something that then failed the
+// passphrase check, as opposed to nobody answering.
+func refused(err error) bool {
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return false
+	}
+	var ne net.Error
+	return !errors.As(err, &ne) || !ne.Timeout()
+}
+
 // pullFrom dials a peer (trying its candidates in order), reconciles, records the
 // outcome in the status model (so the end-of-run grid explains every extension
 // and peer), and returns the outcomes for the apply-action banner. The bool
@@ -487,18 +580,22 @@ func pullFrom(targets []dialTarget, peerID, peerName string, deps pullContext) (
 	deps.model.Log(now, status.LogInfo, "dialing "+label)
 	client, link, err := dialFirst(targets, deps.id)
 	if err != nil {
+		reason, msg := status.PeerOffline, "couldn't reach "+label
+		if refused(err) {
+			reason, msg = status.AuthFailed, label+" answered but could not be verified — is the passphrase the same on both?"
+		}
 		deps.model.SetPeer(status.Peer{
 			DeviceID: peerID, Name: peerName, State: status.Unreachable,
-			Reason: status.PeerOffline, Detail: err.Error(), Since: now,
+			Reason: reason, Detail: err.Error(), Since: now,
 		})
-		deps.model.Log(now, status.LogWarn, "couldn't reach "+label)
+		deps.model.Log(now, status.LogWarn, msg)
 		return nil, false
 	}
 	defer func() { _ = client.Close() }()
 	deps.model.SetPeer(status.Peer{DeviceID: peerID, Name: peerName, State: status.Connected, Link: link, Since: now})
 	deps.model.Log(now, status.LogInfo, "connected to "+label+" over "+string(link))
 
-	outcomes, err := converge.Pull(client, deps.target, deps.k, deps.localCat, deps.allow, deps.workDir, deps.force)
+	outcomes, err := deps.local.Pull(client, deps.allow, deps.force)
 	if err != nil {
 		deps.model.SetPeer(status.Peer{
 			DeviceID: peerID, Name: peerName, State: status.Unreachable,
@@ -507,6 +604,7 @@ func pullFrom(targets []dialTarget, peerID, peerName string, deps pullContext) (
 		deps.model.Log(now, status.LogError, "sync with "+label+" failed")
 		return nil, true // connected, but the reconcile failed — not a dial failure
 	}
+	deps.reached.Store(true)
 	for _, o := range outcomes {
 		deps.model.SetExtSync(toExtSync(o, peerID, now))
 		if level, msg, ok := outcomeLogLine(o, label); ok {
@@ -518,8 +616,8 @@ func pullFrom(targets []dialTarget, peerID, peerName string, deps pullContext) (
 
 // outcomeLogLine maps a reconcile Outcome onto an activity-log line, so a tester
 // can see why a sync did (or didn't) change anything. It returns ok=false for
-// outcomes that should not be logged — LocalNewer, the common no-op, is kept out
-// so it can't flood the bounded ring. Only the extension id and the peer label
+// outcomes that should not be logged — InSync and LocalNewer, the common no-ops,
+// are kept out so they can't flood the bounded ring. Only the extension id and the peer label
 // (both already shown in the UI) ever appear; never data values. label is the
 // peer's display label as computed in pullFrom.
 func outcomeLogLine(o converge.Outcome, label string) (status.LogLevel, string, bool) {
@@ -530,9 +628,11 @@ func outcomeLogLine(o converge.Outcome, label string) (status.LogLevel, string, 
 		return status.LogWarn, "fetched " + o.Extension + " from " + label + " — close Firefox to apply", true
 	case converge.Blocked:
 		return status.LogWarn, o.Extension + " offered by " + label + " is not allowed here — run gusset allow", true
+	case converge.Conflict:
+		return status.LogWarn, o.Extension + " differs from " + label + " and they have never synced — run gusset sync --force on the one to overwrite", true
 	case converge.Failed:
 		return status.LogError, "couldn't sync " + o.Extension + " from " + label, true
-	default: // LocalNewer and any future no-op action
+	default: // InSync, LocalNewer and any future no-op action
 		return "", "", false
 	}
 }
@@ -545,7 +645,7 @@ func toExtSync(o converge.Outcome, peer string, now int64) status.ExtSync {
 		// On disk but not live until Firefox restarts.
 		e.State = status.Pending
 		e.Detail = "restart Firefox to load"
-	case converge.LocalNewer:
+	case converge.InSync, converge.LocalNewer:
 		e.State = status.InSync
 	case converge.Blocked:
 		e.State = status.Blocked
@@ -601,7 +701,7 @@ func setupRendezvous(ctx context.Context, carrier rendezvous.Signaling, label, d
 // The pull is already done; the only reason to stay reachable is so the peer can
 // pull *our* newer data back. So: --watch stays until Ctrl-C; --once exits now;
 // otherwise we linger only when we actually hold something the peer would want,
-// and exit immediately when everything is already in sync — the common seed case,
+// and exit immediately otherwise — the common seed case,
 // where we took the peer's copy and hold nothing newer.
 //
 // When we do hold newer data, served lets us exit the instant the peer finishes
@@ -617,7 +717,7 @@ func reachableBackWait(ctx context.Context, watch, once bool, forDur time.Durati
 	case holdsUpdatesToOffer(outcomes):
 		waitForPullback(ctx, forDur, served)
 	default:
-		fmt.Fprintln(os.Stderr, "✓ everything in sync — nothing for the peer to pull back; exiting.")
+		fmt.Fprintln(os.Stderr, "→ pull done — nothing for the peer to pull back; exiting.")
 	}
 }
 
@@ -663,8 +763,7 @@ func (s *servedSignal) served() bool { return s.n.Load() > 0 }
 
 // holdsUpdatesToOffer reports whether our reconcile left us holding a copy newer
 // than the peer's for some extension — the only case where staying reachable
-// benefits the peer (it can pull our copy). A LocalNewer outcome means exactly
-// that, modulo an exact same-timestamp tie, where a brief linger is harmless.
+// benefits the peer (it can pull our copy).
 func holdsUpdatesToOffer(outcomes []converge.Outcome) bool {
 	for _, o := range outcomes {
 		if o.Action == converge.LocalNewer {

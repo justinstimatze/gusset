@@ -1,5 +1,32 @@
 # Changelog
 
+## v0.2.0
+
+Update every machine: a v0.2.0 machine won't take settings from an older gusset
+unless you pass `--force`.
+
+- Fixed: a sync could overwrite the settings you wanted to keep. The winner was the
+  machine that started `gusset sync` last, so the README's own first-sync steps
+  could replace a good setup with a fresh install's defaults. Now the machine whose
+  settings changed since the last sync wins, whichever starts first. If both
+  changed, the one written to last wins.
+- Two machines that have never synced and hold different settings are both left
+  alone until you run `gusset sync --force --once` on the one to overwrite. Machines
+  already paired under an older version will ask this once.
+- New: `gusset restore`. gusset keeps the last five versions a sync replaced and can
+  put one back.
+- `gusset status` shows what is set to sync, when it last changed and when it last
+  synced. It used to be always empty.
+- `gusset sync` exits non-zero when it reached no other machine or left an extension
+  unsynced, and a wrong passphrase is reported as one.
+- `--once` now ends the run after the first pull when the other machine is found on
+  the network, not only with `--peer`.
+- A sync with Firefox open waits up to 30 seconds for it to finish writing, where it
+  used to fail with `database is locked`.
+- Firefox profiles in `~/.config/mozilla/firefox` are found on Linux.
+- The extension moves to 0.2.0 with no change in behaviour; installed copies update
+  on their own.
+
 ## v0.1.4
 
 - Security: the `gusset` daemon is now built with Go 1.26.12 and

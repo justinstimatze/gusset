@@ -55,6 +55,10 @@ hide:
   certificate or beacon. The mutual-TLS certificate carries a fixed name
   (`gusset-peer`) and nothing identifying, and TLS 1.3 keeps even that off the wire.
 
+- The settings a sync replaces are kept for `gusset restore` under
+  `<config-dir>/backups`, unencrypted and readable only by you, like the Firefox
+  profile they came from. Delete that folder to drop them.
+
 **Metadata that is visible, and to whom**
 
 - **On a local network**, gusset announces itself over mDNS so your devices can

@@ -4,6 +4,8 @@
 // package; firefox.go is the only implementation for v1.
 package store
 
+import "time"
+
 // Snapshot is a consistent, self-contained capture of one extension's storage,
 // materialized on disk under Dir. The layout is:
 //
@@ -17,6 +19,8 @@ package store
 type Snapshot struct {
 	Dir  string `json:"-"`
 	Meta Meta   `json:"meta"`
+	// Written is when the live store was last written to.
+	Written time.Time `json:"-"`
 }
 
 // Meta records what Apply needs to re-home a snapshot onto a different machine,

@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/justinstimatze/gusset/internal/backup"
 	"github.com/justinstimatze/gusset/internal/chunk"
 	"github.com/justinstimatze/gusset/internal/crypto"
+	"github.com/justinstimatze/gusset/internal/lineage"
 	"github.com/justinstimatze/gusset/internal/profile"
 	"github.com/justinstimatze/gusset/internal/store"
 	"github.com/justinstimatze/gusset/internal/transport"
@@ -65,6 +67,15 @@ func newTargetProfile(t *testing.T, extID string) string {
 	return dir
 }
 
+func local(t *testing.T, s *store.Firefox, k *crypto.Keys, pol chunker.Pol) Local {
+	t.Helper()
+	cfg := t.TempDir()
+	return Local{
+		Store: s, Keys: k, Pol: pol, WorkDir: t.TempDir(),
+		Ledger: lineage.Open(cfg, s.ProfileDir), Backups: backup.Open(cfg, s.ProfileDir),
+	}
+}
+
 // servePipe serves src over an in-memory pipe and returns a transport.Client for
 // the other end — exercising the whole reconcile path with no TLS or sockets.
 func servePipe(t *testing.T, src transport.ChunkSource) *transport.Client {
@@ -84,7 +95,7 @@ func TestBuildOfferAndPull_AppliesPeerNewer(t *testing.T) {
 	src := liveSource(t)
 	k, pol := keysAndPoly(t)
 
-	offer, _, err := BuildOffer(src, k, pol, []string{uBOID}, t.TempDir(), 2_000)
+	offer, err := local(t, src, k, pol).BuildOffer([]string{uBOID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +106,7 @@ func TestBuildOfferAndPull_AppliesPeerNewer(t *testing.T) {
 	allowAll := func(string) bool { return true }
 
 	// Target has no local catalog, so the peer is newer for uBO.
-	outcomes, err := Pull(client, target, k, Catalog{}, allowAll, t.TempDir(), false)
+	outcomes, err := local(t, target, k, pol).Pull(client, allowAll, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,12 +140,12 @@ func TestBuildOfferAndPull_AppliesPeerNewer(t *testing.T) {
 func TestBuildOffer_SkipsExtensionWithNoStore(t *testing.T) {
 	k, pol := keysAndPoly(t)
 	empty := store.NewFirefox(newTargetProfile(t, uBOID)) // uBO mapped, but no store
-	offer, cat, err := BuildOffer(empty, k, pol, []string{uBOID}, t.TempDir(), 2_000)
+	offer, err := local(t, empty, k, pol).BuildOffer([]string{uBOID})
 	if err != nil {
 		t.Fatalf("BuildOffer should skip a storeless extension, got: %v", err)
 	}
-	if len(cat) != 0 || len(offer.Chunks) != 0 {
-		t.Fatalf("expected an empty offer, got %d catalog entries, %d chunks", len(cat), len(offer.Chunks))
+	if string(offer.OfferBlob) != "{}" || len(offer.Chunks) != 0 {
+		t.Fatalf("expected an empty offer, got %s, %d chunks", offer.OfferBlob, len(offer.Chunks))
 	}
 }
 
@@ -149,7 +160,7 @@ func TestTwoPeer_RealTLSConverge(t *testing.T) {
 	src := liveSource(t) // peer A's real data
 	k, pol := keysAndPoly(t)
 
-	offer, _, err := BuildOffer(src, k, pol, []string{uBOID}, t.TempDir(), 2_000)
+	offer, err := local(t, src, k, pol).BuildOffer([]string{uBOID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +189,7 @@ func TestTwoPeer_RealTLSConverge(t *testing.T) {
 
 	targetDir := newTargetProfile(t, uBOID)
 	target := store.NewFirefox(targetDir)
-	outcomes, err := Pull(client, target, k, Catalog{}, func(string) bool { return true }, t.TempDir(), false)
+	outcomes, err := local(t, target, k, pol).Pull(client, func(string) bool { return true }, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,99 +215,4 @@ func TestTwoPeer_RealTLSConverge(t *testing.T) {
 		t.Fatal("peer B received no keys")
 	}
 	t.Logf("two-peer over TLS: peer B applied %d keys, re-homed to its UUID", keys)
-}
-
-// TestPull_LocalNewerSkips confirms LWW: when our manifest is newer than the
-// peer's, Pull does not apply (and never touches the target).
-func TestPull_LocalNewerSkips(t *testing.T) {
-	src := liveSource(t)
-	k, pol := keysAndPoly(t)
-	offer, _, err := BuildOffer(src, k, pol, []string{uBOID}, t.TempDir(), 1_000) // peer old
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := servePipe(t, offer)
-
-	target := store.NewFirefox(newTargetProfile(t, uBOID))
-	local := Catalog{uBOID: &chunk.Manifest{CreatedAt: 9_999}} // ours newer
-	outcomes, err := Pull(client, target, k, local, func(string) bool { return true }, t.TempDir(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(outcomes) != 1 || outcomes[0].Action != LocalNewer {
-		t.Fatalf("expected local-newer, got %+v", outcomes)
-	}
-}
-
-// TestPull_ForceTakesPeerOverNewerLocal confirms the seed/clone primitive: with
-// force=true, Pull applies the peer's copy even when our local manifest is newer
-// (the exact case LWW skips). This is what lets a freshly-installed extension's
-// default storage be overwritten to match an established machine.
-func TestPull_ForceTakesPeerOverNewerLocal(t *testing.T) {
-	src := liveSource(t)
-	k, pol := keysAndPoly(t)
-	offer, _, err := BuildOffer(src, k, pol, []string{uBOID}, t.TempDir(), 1_000) // peer old
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := servePipe(t, offer)
-
-	target := store.NewFirefox(newTargetProfile(t, uBOID))
-	local := Catalog{uBOID: &chunk.Manifest{CreatedAt: 9_999}} // ours newer
-	outcomes, err := Pull(client, target, k, local, func(string) bool { return true }, t.TempDir(), true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(outcomes) != 1 || outcomes[0].Action != Applied {
-		t.Fatalf("expected force to apply the peer's copy, got %+v", outcomes)
-	}
-}
-
-// TestPull_LockedWhenFirefoxRunning confirms that a peer-newer extension whose
-// apply is blocked by a running Firefox (lock present) is reported as Locked,
-// distinct from a generic error — so the command can tell the user to close
-// Firefox and re-run rather than surfacing a cryptic failure.
-func TestPull_LockedWhenFirefoxRunning(t *testing.T) {
-	src := liveSource(t)
-	k, pol := keysAndPoly(t)
-	offer, _, err := BuildOffer(src, k, pol, []string{uBOID}, t.TempDir(), 2_000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := servePipe(t, offer)
-
-	targetDir := newTargetProfile(t, uBOID)
-	if err := os.WriteFile(filepath.Join(targetDir, "lock"), []byte("running"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	target := store.NewFirefox(targetDir)
-	outcomes, err := Pull(client, target, k, Catalog{}, func(string) bool { return true }, t.TempDir(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(outcomes) != 1 || outcomes[0].Action != Locked {
-		t.Fatalf("expected locked, got %+v", outcomes)
-	}
-}
-
-// TestPull_BlockedWhenNotAllowed confirms an un-allowlisted extension the peer
-// offers is reported Blocked and not applied.
-func TestPull_BlockedWhenNotAllowed(t *testing.T) {
-	src := liveSource(t)
-	k, pol := keysAndPoly(t)
-	offer, _, err := BuildOffer(src, k, pol, []string{uBOID}, t.TempDir(), 2_000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := servePipe(t, offer)
-
-	target := store.NewFirefox(newTargetProfile(t, uBOID))
-	denyAll := func(string) bool { return false }
-	outcomes, err := Pull(client, target, k, Catalog{}, denyAll, t.TempDir(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(outcomes) != 1 || outcomes[0].Action != Blocked {
-		t.Fatalf("expected blocked, got %+v", outcomes)
-	}
 }

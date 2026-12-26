@@ -121,7 +121,8 @@ func (f *Firefox) Apply(snapshotDir string) error {
 	}
 	// If .metadata-v2 already exists, it already names the target UUID — leave it.
 
-	// 5. Swap the new idb/ into place, keeping a backup until success.
+	// 5. Swap the new idb/ into place. The old one is set aside only until the
+	// swap succeeds; the copy that `gusset restore` uses is made by the caller.
 	backup := idbDir + ".gusset-bak"
 	_ = os.RemoveAll(backup)
 	if _, statErr := os.Stat(idbDir); statErr == nil {
@@ -200,7 +201,7 @@ func synthMetadataV2(snapshotDir, dst, srcUUID, dstUUID string) error {
 	return os.WriteFile(dst, data, 0o600) //nolint:gosec // G703: dst is built from meta fields validated by validateMetaPaths
 }
 
-// profileLocked reports whether Firefox appears to have the profile open, erring
+// Locked reports whether Firefox appears to have the profile open, erring
 // toward refusal since writing the store out from under a running Firefox risks
 // corruption. It combines the two lock mechanisms nsProfileLock can use:
 //
@@ -213,11 +214,19 @@ func synthMetadataV2(snapshotDir, dst, srcUUID, dstUUID string) error {
 //     a false refusal.
 //
 // Whichever mechanism the running Firefox uses, one of the two catches it.
+func (f *Firefox) Locked() bool { return profileLocked(f.ProfileDir) }
+
 func profileLocked(profileDir string) bool {
 	if st, _, _ := ffctl.InspectLock(profileDir); st == ffctl.LockedLive || st == ffctl.LockUnknown {
 		return true
 	}
 	return parentLockHeld(profileDir)
+}
+
+// SnapshotExtension returns the extension a snapshot directory belongs to.
+func SnapshotExtension(dir string) (string, error) {
+	m, err := readMeta(dir)
+	return m.ExtensionID, err
 }
 
 func readMeta(dir string) (Meta, error) {
