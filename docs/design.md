@@ -129,14 +129,16 @@ once every chunk in the manifest is present and hash-verified, then swaps it int
 the store atomically. Until then the old settings stay live. A flaky channel can
 dribble for an hour; you see "old" until you see "new," never torn state.
 
-gusset keeps **no durable history** — convergence, not archival, is the goal, so
-rollback is not a feature. It could return later behind the same interface via an
-optional encrypted durable store.
+gusset keeps no history of your settings beyond what a sync replaces: convergence,
+not archival, is the goal. Before each apply it saves the copy being replaced, on
+that machine only, and `gusset restore` puts one back (the last five per
+extension).
 
 ## v1 scope: blob-level, not key-level
 
 Each extension's storage is treated as **one opaque blob**: snapshot it, chunk it,
-sync it atomically per-extension, last-writer-wins per extension by timestamp.
+sync it atomically per-extension. The newer blob wins; see "Which copy is newer"
+in [transport-and-security.md](transport-and-security.md).
 
 This sidesteps the single hardest engineering problem. Firefox encodes
 `storage.local` values in Mozilla's StructuredClone binary format, not JSON.
@@ -194,7 +196,7 @@ internal/store/      Backend interface; Firefox snapshot + apply (3-place UUID r
 internal/policy/     allowlist (empty default) + sensitive denylist (deny-with-override)
 internal/crypto/     passphrase -> Argon2id -> enc/addr/peer-auth keys; AEAD chunk encryption
 internal/chunk/      FastCDC wrapper; keyed-hash + encrypt per chunk; signed manifests
-internal/syncx/      snapshot serialization, export/import wiring, last-writer-wins
+internal/syncx/      snapshot serialization, export/import wiring, fetching a peer's snapshot
 internal/transport/  pinned mutual-TLS peer auth + the chunk request/response protocol
 internal/discovery/  mDNS LAN rendezvous (_gusset._tcp)
 internal/rendezvous/ sealed beacons over a Signaling carrier (shared folder today, the extension later)

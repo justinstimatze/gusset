@@ -110,13 +110,15 @@ func iceReconcile(ctx context.Context, conn *icewire.Conn, peerID, label string,
 		return nil
 	}
 	client := transport.NewClient(stream)
-	outcomes, perr := converge.Pull(client, deps.target, deps.k, deps.localCat, deps.allow, deps.workDir, deps.force)
+	outcomes, perr := deps.local.Pull(client, deps.allow, deps.force)
 	_ = client.Close() // FIN our pull stream so the peer's serve loop ends
 	wg.Wait()
 	if perr != nil {
 		fmt.Fprintf(os.Stderr, "ice reconcile (%s): %v\n", label, perr)
 		return nil
 	}
+
+	deps.reached.Store(true)
 
 	// Mirror pullFrom: update the grid (keyed on the device id) and surface each
 	// consequential outcome in the activity log (labelled with the friendly name)

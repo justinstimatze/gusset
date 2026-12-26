@@ -6,7 +6,7 @@ Sync leaves open. This is **early software**; the tiers below go from "well
 tested" to "experimental," so start at the top.
 
 > **Back up first.** gusset's "apply" step rewrites an extension's on-disk store.
-> It stages changes, keeps a backup until the swap succeeds, and **refuses to
+> It stages changes, keeps the copy it replaces, and **refuses to
 > write while Firefox is running** — but this is a test build pointed at your
 > real data, so copy your Firefox profile folder somewhere safe before you start.
 > Find it with `gusset doctor`. Apply detects a running Firefox two ways (the
@@ -121,9 +121,13 @@ gusset configs on the same box.
    GUSSET_CONFIG_DIR=/tmp/gusset-B GUSSET_PROFILE=/path/to/profileB \
      ./gusset sync --peer 127.0.0.1:9001 --force --once
    ```
-   `--force` makes B take A's copy. Without it the side that started
-   `gusset sync` last wins, which here is B. Open profile B → uBO should now show
-   Device A's setting.
+   `--force` makes B take A's copy. Without it gusset leaves both alone, because
+   the two have never synced and it can't tell which you want. Open profile B →
+   uBO should now show Device A's setting.
+
+4. Change a setting in either profile, close Firefox, and run step 3 again without
+   `--force`, dialing from the profile you did not change. The change should cross.
+   `gusset restore` with the same two variables lists what each sync replaced.
 
 ## Tier 3 — the companion extension (status UI; experimental)
 
@@ -149,7 +153,7 @@ cross-network rendezvous over Firefox Sync's `storage.sync`.
 
 ## Reporting problems
 
-The dashboard's **Activity** log (and `gusset status`) shows what happened, kept
+The dashboard's **Activity** log shows what happened, kept
 locally only — never synced. When something doesn't work, that log plus the
 terminal output is the most useful thing to send. It never contains your
 passphrase, tokens, or any extension data — just events and counts.

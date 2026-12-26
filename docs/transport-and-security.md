@@ -174,15 +174,27 @@ Firefox Sync is, in effect, the signaling server — none to run.
   silently.
 - **No durable history.** We dropped the durable chunk store, so the "free
   version history / rollback" bonus from the original sketch is **gone**. This is
-  a deliberate trade for "no account, no server." If rollback is wanted later it
-  needs a durable (encrypted) store behind the same interface.
+  a deliberate trade for "no account, no server." What remains is local: each
+  machine keeps the last few copies its own syncs replaced (`gusset restore`).
 - **Atomic apply-on-complete, resumable.** The receiver reconstructs and swaps a
   new blob only when every chunk in the manifest is present and hash-verified;
   until then the old settings stay live. Interrupted transfers just resume —
   re-request the missing keyed hashes. (Apply also does the Firefox UUID rewrite;
   see docs/firefox-internals-verified.md DELTA 2.)
-- **Conflict policy.** Last-writer-wins per extension by timestamp (v1,
-  blob-level), unchanged from the original design.
+- **Which copy is newer.** Decided per extension (blob-level) by ancestry, not by
+  clocks. Each distinct state of an extension's settings gets a random version id,
+  and a version carries the ids it descends from (`internal/lineage`). A copy
+  descended from the other is newer. If both changed since they last agreed, the
+  one whose store was written to last wins and the other goes to that machine's
+  backups. If they share no ancestor they were never synced: neither is touched,
+  and `--force` chooses. Versions travel in the catalog beside the signed
+  manifest, inside the mutual-TLS session.
+- **What counts as a change.** Extensions write to their own storage without the
+  user: uBlock Origin refreshes its filter lists and counters while the browser is
+  idle. Keys listed as housekeeping in `internal/store/fingerprint.go` travel with
+  the rest but don't make a new version. For an extension with no entry there,
+  every key counts, so two machines in daily use may both look changed and the
+  last one used wins.
 
 ## 6. Status — never sync silently
 
@@ -200,14 +212,15 @@ auth-failed}.
 stale(peer-offline) | blocked(denylisted; override with …) | error(detail)`.
 
 **Surfaced through three channels, all reading one status source:**
-- `gusset status` — rich CLI, sibling to `gusset doctor`.
+- The output of `gusset sync` itself. `gusset status` reports the records a run
+  leaves behind (last changed, last synced, backups), not a run in progress.
 - The companion extension UI — per-extension × per-device grid, the natural home.
 - A machine-readable JSON status over the localhost WebSocket (the same channel
   the extension already uses to reach the daemon — see the design's
   daemon↔extension channel), so the UI just renders what the daemon reports.
 
 Design rule: there is no silent "nothing happened." If an allowlisted extension
-is not converging, `gusset status` names the reason.
+is not converging, the sync names the reason and exits non-zero.
 
 ## 7. Local hygiene
 

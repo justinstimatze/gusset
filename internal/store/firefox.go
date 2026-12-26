@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/justinstimatze/gusset/internal/profile"
 
-	_ "modernc.org/sqlite" // pure-Go sqlite driver, registered as "sqlite"
+	"modernc.org/sqlite" // pure-Go sqlite driver, registered as "sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // ErrNoStore is returned by Snapshot when the extension is installed (has a
@@ -54,13 +56,15 @@ func (f *Firefox) Snapshot(extID, workDir string) (*Snapshot, error) {
 	}
 	uuid, ok := uuids[extID]
 	if !ok {
-		return nil, fmt.Errorf("extension %q has no per-install UUID in prefs.js (installed?)", extID)
+		return nil, fmt.Errorf("%w: %q has no per-install UUID in prefs.js", ErrNotInstalled, extID)
 	}
 
 	dbPath, suffix, err := f.findStorageLocalDB(uuid)
 	if err != nil {
 		return nil, err
 	}
+
+	written := lastWritten(dbPath)
 
 	dir, err := os.MkdirTemp(workDir, "gusset-snap-")
 	if err != nil {
@@ -103,7 +107,8 @@ func (f *Firefox) Snapshot(extID, workDir string) (*Snapshot, error) {
 	}
 
 	snap := &Snapshot{
-		Dir: dir,
+		Dir:     dir,
+		Written: written,
 		Meta: Meta{
 			ExtensionID:   extID,
 			Browser:       "firefox",
@@ -176,10 +181,45 @@ func databaseName(path string) (string, error) {
 	return name, nil
 }
 
-// vacuumInto produces a clean, checkpointed standalone copy of a live sqlite
+// lastWritten returns the latest modification time among the files that make up
+// a store: the database, its write-ahead log, and the large values beside it.
+func lastWritten(dbPath string) time.Time {
+	var latest time.Time
+	for _, p := range []string{dbPath, dbPath + "-wal", strings.TrimSuffix(dbPath, ".sqlite") + ".files"} {
+		if fi, err := os.Stat(p); err == nil && fi.ModTime().After(latest) {
+			latest = fi.ModTime()
+		}
+	}
+	return latest
+}
+
+// busyWait is how long a snapshot waits for Firefox to finish writing. A running
+// Firefox takes the database exclusively for seconds at a time, notably just
+// after it starts.
+const busyWait = 30 * time.Second
+
+// ErrBusy is returned when Firefox kept the database locked for all of busyWait.
+var ErrBusy = errors.New("store: Firefox is busy writing this extension's settings; try again in a minute, or close Firefox")
+
+func vacuumInto(srcPath, destPath string) error {
+	for deadline := time.Now().Add(busyWait); ; {
+		err := vacuumOnce(srcPath, destPath)
+		var se *sqlite.Error
+		if err == nil || !errors.As(err, &se) || se.Code()&0xff != sqlite3.SQLITE_BUSY {
+			return err
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%w (%w)", ErrBusy, err)
+		}
+		_ = os.Remove(destPath) // VACUUM INTO refuses an existing file
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+// vacuumOnce produces a clean, checkpointed standalone copy of a live sqlite
 // database. VACUUM INTO runs in a read transaction, so it yields a consistent
 // point-in-time copy even while Firefox holds the store open in WAL mode.
-func vacuumInto(srcPath, destPath string) error {
+func vacuumOnce(srcPath, destPath string) error {
 	db, err := sql.Open("sqlite", "file:"+srcPath+"?mode=ro")
 	if err != nil {
 		return fmt.Errorf("opening source db: %w", err)

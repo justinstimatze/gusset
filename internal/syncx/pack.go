@@ -1,7 +1,7 @@
 // Package syncx is the integration seam: it serializes a store snapshot
 // directory into a single deterministic stream (so the chunker can process it)
 // and back, and wires store → chunk → transport → reconstruct → store.Apply into
-// export/import operations. It also holds the last-writer-wins conflict choice.
+// export and fetch operations.
 //
 // Named syncx rather than sync to avoid shadowing the standard library's sync.
 package syncx

@@ -111,7 +111,7 @@ func TestRender_EmptyIsExplicit(t *testing.T) {
 	var buf bytes.Buffer
 	Render(&buf, New().Snapshot(), 1_750_000_000)
 	out := buf.String()
-	if !strings.Contains(out, "none paired yet") || !strings.Contains(out, "none allowlisted yet") {
+	if !strings.Contains(out, "none paired yet") || !strings.Contains(out, "none compared with a peer yet") {
 		t.Fatalf("empty status should explain itself, got:\n%s", out)
 	}
 }

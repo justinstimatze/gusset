@@ -108,7 +108,7 @@ func Render(w io.Writer, snap Snapshot, now int64) {
 
 	fmt.Fprintln(w, "extensions:")
 	if len(snap.Extensions) == 0 {
-		fmt.Fprintln(w, "  none allowlisted yet (gusset syncs nothing until you opt one in)")
+		fmt.Fprintln(w, "  none compared with a peer yet")
 	}
 	for _, e := range snap.Extensions {
 		state := string(e.State)

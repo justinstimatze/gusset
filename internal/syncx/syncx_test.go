@@ -64,7 +64,7 @@ func TestExportImport_EndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	manifest, chunks, err := Export(src, uBOID, t.TempDir(), k, pol, 1_750_000_000)
+	manifest, chunks, err := Export(src, uBOID, t.TempDir(), k, pol, stampFixed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,11 @@ func TestExportImport_EndToEnd(t *testing.T) {
 
 	targetProfile := newTargetProfile(t, uBOID)
 	target := store.NewFirefox(targetProfile)
-	if err := Import(target, manifest, k, get, t.TempDir()); err != nil {
+	dir, err := Fetch(manifest, k, get, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := target.Apply(dir); err != nil {
 		t.Fatalf("import: %v", err)
 	}
 
@@ -120,29 +124,16 @@ func TestExportImport_WrongKeyFailsImport(t *testing.T) {
 	src := liveSource(t)
 	k, _ := crypto.DeriveKeys(passphrase, crypto.AppSalt)
 	pol, _ := chunk.DerivePolynomial(k)
-	manifest, chunks, err := Export(src, uBOID, t.TempDir(), k, pol, 1_750_000_000)
+	manifest, chunks, err := Export(src, uBOID, t.TempDir(), k, pol, stampFixed)
 	if err != nil {
 		t.Fatal(err)
 	}
 	get := func(addr string) ([]byte, error) { return chunks[addr], nil }
 
 	wrong, _ := crypto.DeriveKeys("a totally different eight word secret phrase here", crypto.AppSalt)
-	target := store.NewFirefox(newTargetProfile(t, uBOID))
-	if err := Import(target, manifest, wrong, get, t.TempDir()); err == nil {
+	if _, err := Fetch(manifest, wrong, get, t.TempDir()); err == nil {
 		t.Fatal("import succeeded under the wrong key")
 	}
 }
 
-func TestNewer_LWW(t *testing.T) {
-	older := &chunk.Manifest{CreatedAt: 100}
-	newer := &chunk.Manifest{CreatedAt: 200}
-	if Newer(older, newer) != newer || Newer(newer, older) != newer {
-		t.Fatal("Newer did not pick the later manifest")
-	}
-	if Newer(nil, newer) != newer || Newer(newer, nil) != newer {
-		t.Fatal("Newer mishandled nil")
-	}
-	if Newer(newer, newer) != newer {
-		t.Fatal("tie should return the first arg")
-	}
-}
+func stampFixed(*store.Snapshot) (int64, error) { return 1_750_000_000, nil }

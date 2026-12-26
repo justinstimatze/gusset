@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/justinstimatze/gusset/internal/ffctl"
 	"github.com/justinstimatze/gusset/internal/profile"
@@ -70,7 +72,9 @@ func main() {
 	case "doctor":
 		err = doctor()
 	case "status":
-		err = statusCmd()
+		err = statusCmd(args[1:])
+	case "restore":
+		err = restoreCmd(args[1:])
 	case "ws-token":
 		err = wsTokenCmd(args[1:])
 	case "sync":
@@ -110,19 +114,20 @@ usage:
   gusset gen-passphrase  print a fresh strong passphrase without storing it
   gusset allow      add extension IDs to the persisted sync allowlist
   gusset disallow   remove extension IDs from the allowlist
-  gusset status     report sync status (peers and per-extension state, with reasons)
+  gusset status     show what is set to sync here, when it last changed and last synced
+  gusset restore    list the settings that syncs replaced, or put one back
   gusset ws-token   print the localhost-WebSocket token to pair the companion extension
   gusset sync       sync allowlisted extensions with a LAN peer (on-demand; see --help)
 
   gusset sync flags:
     --extensions a,b      extension IDs to sync (the opt-in allowlist)
     --override a,b        force-enable sensitive (denylisted) extension IDs
-    --force               take the peer's copy unconditionally, ignoring last-writer-wins
+    --force               take the peer's copy even if this machine's is newer
                           (seed a new machine to match an established one; one-shot);
                           this machine's own copy is not offered to peers
     --for 10m             stay reachable for a bounded window, then exit (default 30s)
-    --once                exit as soon as the local pull finishes, skipping the
-                          reachable-back window (ideal for a one-way --force seed)
+    --once                exit as soon as the local pull finishes, skipping the rest
+                          of the reachable window (ideal for a one-way --force seed)
     --watch               stay reachable indefinitely (until Ctrl-C)
     --peer host:port      dial a peer directly, skipping discovery
     --listen host:port    bind a specific listen address (default :0, an OS-picked port)
@@ -139,6 +144,20 @@ usage:
   the passphrase is stored by 'gusset passphrase new|set' at <config-dir>/passphrase;
   GUSSET_PASSPHRASE_FILE (a path) or GUSSET_PASSPHRASE override it for automation.
 `)
+}
+
+// exampleID picks the extension to suggest syncing: uBlock Origin if it is there,
+// else the first that is not one of Firefox's own.
+func exampleID(ids []string) string {
+	if slices.Contains(ids, "uBlock0@raymondhill.net") {
+		return "uBlock0@raymondhill.net"
+	}
+	for _, id := range ids {
+		if !strings.HasSuffix(id, "@mozilla.com") && !strings.HasSuffix(id, "@mozilla.org") {
+			return id
+		}
+	}
+	return ids[0]
 }
 
 // doctor resolves the local Firefox profile and reports what gusset sees. It is
@@ -191,7 +210,7 @@ func doctor() error {
 	if len(ids) > 0 {
 		// A ready-to-paste line so there is nothing to mis-copy — the stable id,
 		// not the UUID, is what gets opted in.
-		fmt.Printf("\nto sync one, opt it in with its extension id (the left column), e.g.:\n  gusset allow %s\n", ids[0])
+		fmt.Printf("\nto sync one, opt it in with its extension id (the left column), e.g.:\n  gusset allow %s\n", exampleID(ids))
 	}
 	return nil
 }

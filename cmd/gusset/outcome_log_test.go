@@ -9,8 +9,8 @@ import (
 )
 
 // TestOutcomeLogLine pins the activity-log mapping for every reconcile action:
-// the four consequential outcomes a tester needs to see are logged at the right
-// level, and LocalNewer (the common no-op) stays silent so it can't flood the
+// the consequential outcomes a tester needs to see are logged at the right
+// level, and the common no-ops stay silent so it can't flood the
 // bounded ring. The messages must carry only ids/labels, never data values.
 func TestOutcomeLogLine(t *testing.T) {
 	const label = "laptop"
@@ -23,7 +23,9 @@ func TestOutcomeLogLine(t *testing.T) {
 		{converge.Locked, true, status.LogWarn},
 		{converge.Blocked, true, status.LogWarn},
 		{converge.Failed, true, status.LogError},
+		{converge.Conflict, true, status.LogWarn},
 		{converge.LocalNewer, false, ""},
+		{converge.InSync, false, ""},
 	}
 	for _, c := range cases {
 		o := converge.Outcome{Extension: "uBlock0@raymondhill.net", Action: c.action}

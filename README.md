@@ -86,12 +86,23 @@ gusset sync --force --once  # the new machine: seed it from the other, one time
 ```
 
 The settings apply and uBlock Origin on the second machine comes up carrying your
-filters. After this first seed, drop `--force`: ongoing syncs reconcile by
-last-writer-wins, and the time compared is when each machine started
-`gusset sync`, not when you changed a setting. So start it last on the machine
-whose settings you want to keep. Applying
-needs Firefox closed on the receiving end — `gusset sync --restart-firefox`
-closes it, applies, and relaunches it for you.
+filters. After this first seed, drop `--force` and run `gusset sync` on both:
+settings you changed on one machine reach the other, whichever starts first.
+If you changed both since they last synced, the machine whose settings were
+written to last wins for the whole extension; gusset does not merge the two.
+Applying needs Firefox closed on the receiving end — `gusset sync
+--restart-firefox` closes it, applies, and relaunches it for you.
+
+**A sync replaced something you wanted?** gusset keeps the last five versions it
+replaced, per extension, on the machine where it replaced them. With Firefox
+closed there:
+
+```sh
+gusset restore                          # list them
+gusset restore uBlock0@raymondhill.net  # put the newest one back
+```
+
+The next sync carries the restored settings to your other machines.
 
 **Off the same network?** Point both at one shared folder — anything that already
 moves files between them (Dropbox, Syncthing, …):
@@ -118,7 +129,8 @@ gusset init           # create the config (passphrase-only; --with-salt adds a p
 gusset passphrase new # generate + store the shared passphrase, and print it once
 gusset passphrase set # store a passphrase you already have (paste it at a hidden prompt)
 gusset allow ID       # opt an extension into syncing (the allowlist is empty by default)
-gusset status         # show peers and per-extension sync state, with reasons
+gusset status         # show what is set to sync here, when it last changed and last synced
+gusset restore        # list the settings that syncs replaced, or put one back
 gusset ws-token       # print the loopback-WebSocket token to pair the companion extension
 gusset sync           # sync allowlisted extensions with a peer (see `gusset sync --help`)
 ```
